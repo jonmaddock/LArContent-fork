@@ -23,7 +23,9 @@ namespace lar_content
 {
 
 VertexMonitoringAlgorithm::VertexMonitoringAlgorithm() :
-    m_visualize{true}
+    m_visualize{true},
+    m_eventNumber{0},
+    m_TTreeName{"myVertexTree"}
 {
 }
 
@@ -31,6 +33,7 @@ VertexMonitoringAlgorithm::VertexMonitoringAlgorithm() :
 
 VertexMonitoringAlgorithm::~VertexMonitoringAlgorithm()
 {
+    PANDORA_MONITORING_API(SaveTree(this->GetPandora(), m_TTreeName, m_TTreeName + ".root", "UPDATE"));
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------
@@ -62,10 +65,14 @@ StatusCode VertexMonitoringAlgorithm::Run()
     }
 
     const MCParticleList *pMCParticleList{nullptr};
+    // True particles
+    // Is current list guaranteed to be MCParticles? Make explicit
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraContentApi::GetCurrentList(*this, pMCParticleList));
+    // Reco vertices?
     const VertexList *pVertexList{nullptr};
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraContentApi::GetList(*this, m_vertexListName, pVertexList));
     std::cout << "Number of vertices: " << pVertexList->size() << std::endl;
+    // Hits
     const CaloHitList *pHitListU{nullptr}, *pHitListV{nullptr}, *pHitListW{nullptr};
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraContentApi::GetList(*this, "CaloHitListU", pHitListU));
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraContentApi::GetList(*this, "CaloHitListV", pHitListV));
@@ -74,13 +81,17 @@ StatusCode VertexMonitoringAlgorithm::Run()
     MCParticleList neutrinos;
     for (const MCParticle *const pMC : *pMCParticleList)
     {
+        // True particles with no parent
         if (!pMC->GetParentList().empty())
             continue;
         const int pdg{std::abs(pMC->GetParticleId())};
+        // Check if neutrino
         if (pdg == 12 || pdg == 14 || pdg == 16)
         {
+            // Get true vertex
             const CartesianVector &vertex{pMC->GetVertex()};
             std::cout << "Found a neutrino... ";
+            // Filter out nus outside detector volume
             if (vertex.GetX() < tpcMinX || vertex.GetX() > tpcMaxX || vertex.GetY() < tpcMinY || vertex.GetY() > tpcMaxY ||
                 vertex.GetZ() < tpcMinZ || vertex.GetZ() > tpcMaxZ)
             {
@@ -91,6 +102,8 @@ StatusCode VertexMonitoringAlgorithm::Run()
             std::cout << "Beam" << std::endl;
         }
     }
+
+    // Find true particle (MCParticle) associated with hit (CaloHit), then separate out hits due to cosmics
     CaloHitList cosmicHitsU, cosmicHitsV, cosmicHitsW;
     for (const CaloHit *const pCaloHit : *pHitListU)
     {
@@ -100,6 +113,7 @@ StatusCode VertexMonitoringAlgorithm::Run()
             const MCParticle *pRoot{pMC};
             while (!pRoot->GetParentList().empty())
                 pRoot = pRoot->GetParentList().front();
+            // If parent particle is not neutrino, assume cosmic
             if (std::find(neutrinos.begin(), neutrinos.end(), pRoot) == neutrinos.end())
                 cosmicHitsU.emplace_back(pCaloHit);
         }
@@ -137,6 +151,9 @@ StatusCode VertexMonitoringAlgorithm::Run()
         {
         }
     }
+
+    // Get true vertices of nus
+    // Loop over true vertices
     for (const MCParticle *const pNu : neutrinos)
     {
         const LArTransformationPlugin *pTransform{this->GetPandora().GetPlugins()->GetLArTransformationPlugin()};
@@ -145,6 +162,7 @@ StatusCode VertexMonitoringAlgorithm::Run()
         const CartesianVector tv(trueVertex.GetX(), 0.f, static_cast<float>(pTransform->YZtoV(trueVertex.GetY(), trueVertex.GetZ())));
         const CartesianVector tw(trueVertex.GetX(), 0.f, static_cast<float>(pTransform->YZtoW(trueVertex.GetY(), trueVertex.GetZ())));
 
+        // Again, find true particle (MCParticle) associated with hit (CaloHit), then separate out hits due to nus
         CaloHitList nuHitsU, nuHitsV, nuHitsW;
         for (const CaloHit *const pCaloHit : *pHitListU)
         {
@@ -191,17 +209,43 @@ StatusCode VertexMonitoringAlgorithm::Run()
             {
             }
         }
-        std::cout << "Found a neutrino with:" << std::endl;
-        std::cout << "   PDG: " << pNu->GetParticleId() << " E: " << pNu->GetEnergy() << std::endl;
-        std::cout << "   Vtx: (" << trueVertex.GetX() << "," << trueVertex.GetY() << "," << trueVertex.GetZ() << ")" << std::endl;
-        std::cout << "   (" << nuHitsU.size() << "," << nuHitsV.size() << "," << nuHitsW.size() << ") hits" << std::endl;
 
+        // TODO Sort duplicated nested looping
+        // TODO Handle multiple nu case
+        for (const Vertex *const pRecoVertex : *pVertexList)
+        {
+            const CartesianVector &recoVertex{pRecoVertex->GetPosition()};
+            // Write out nu info
+            std::cout << "Found a neutrino with:" << std::endl;
+            std::cout << "   PDG: " << pNu->GetParticleId() << " E: " << pNu->GetEnergy() << std::endl;
+            std::cout << "   Vtx: (" << trueVertex.GetX() << "," << trueVertex.GetY() << "," << trueVertex.GetZ() << ")" << std::endl;
+            std::cout << "   (" << nuHitsU.size() << "," << nuHitsV.size() << "," << nuHitsW.size() << ") hits" << std::endl;
+
+            // Find delta_r for true - reco vertex
+            float vertexDeltaR{(trueVertex - recoVertex).GetMagnitude()};
+            std::cout << "vertexDeltaR = " << vertexDeltaR << std::endl;
+
+            // Start building up TTree
+            m_eventNumber++;
+            PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "event", m_eventNumber - 1));
+
+            PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "E", pNu->GetEnergy()));
+
+            // TODO Number of nus to TTree
+            // Usually true and reco vertices lists of length 1
+            // Might need to use nearest match?
+            PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "vertexDeltaR", vertexDeltaR));
+            PANDORA_MONITORING_API(FillTree(this->GetPandora(), m_TTreeName));
+        }
+
+        // Event display UI
         if (m_visualize)
         {
             Color color{RED};
             if (m_vertexListName.find("Pass") != std::string::npos)
                 color = GREEN;
             CartesianPointVector recoVerticesU, recoVerticesV, recoVerticesW;
+            // Loop over reco vertices
             for (const Vertex *const pVertex : *pVertexList)
             {
                 // Don't use the loop if we're back in the master instance
@@ -271,7 +315,7 @@ StatusCode VertexMonitoringAlgorithm::ReadSettings(const TiXmlHandle xmlHandle)
 {
     PANDORA_RETURN_RESULT_IF_AND_IF(STATUS_CODE_SUCCESS, STATUS_CODE_NOT_FOUND, !=, XmlHelper::ReadValue(xmlHandle, "Visualize", m_visualize));
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, XmlHelper::ReadValue(xmlHandle, "VertexListName", m_vertexListName));
-
+    PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, XmlHelper::ReadValue(xmlHandle, "TTreeName", m_TTreeName));
     return STATUS_CODE_SUCCESS;
 }
 

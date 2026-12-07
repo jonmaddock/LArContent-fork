@@ -25,13 +25,15 @@ public:
     VertexMonitoringAlgorithm();
 
     virtual ~VertexMonitoringAlgorithm();
+    pandora::StatusCode Run();
 
 private:
-    pandora::StatusCode Run();
     pandora::StatusCode ReadSettings(const pandora::TiXmlHandle xmlHandle);
 
     bool m_visualize;             ///< Whether to produce visual monitoring output
     std::string m_vertexListName; ///< The name of the list containing the vertices
+    int m_eventNumber;
+    std::string m_TTreeName;
 };
 
 } // namespace lar_content
