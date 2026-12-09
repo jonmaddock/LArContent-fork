@@ -22,3 +22,5 @@ else()
     message(STATUS "Configuring with standalone build system.")
     include(cmake/standalone_build.cmake)
 endif()
+
+# set(CMAKE_BUILD_TYPE Debug)
