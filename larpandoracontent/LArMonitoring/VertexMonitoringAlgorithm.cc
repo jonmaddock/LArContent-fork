@@ -40,7 +40,15 @@ VertexMonitoringAlgorithm::~VertexMonitoringAlgorithm()
 
 StatusCode VertexMonitoringAlgorithm::Run()
 {
-    std::cout << "New event" << std::endl;
+
+    std::cout << "\nVertexMonitoringAlgorithm\n";
+    std::cout << "Run = " << this->GetPandora().GetRun() << "\n";
+    std::cout << "Subrun = " << this->GetPandora().GetSubrun() << "\n";
+    // True event number
+    m_eventNumber = this->GetPandora().GetEvent();
+    std::cout << "Event " << m_eventNumber << "\n";
+    PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "event", m_eventNumber));
+
     if (m_visualize)
     {
         PANDORA_MONITORING_API(SetEveDisplayParameters(this->GetPandora(), true, DETECTOR_VIEW_XZ, -1, 1, 1));
@@ -70,8 +78,22 @@ StatusCode VertexMonitoringAlgorithm::Run()
 
     // Reco vertices?
     const VertexList *pVertexList{nullptr};
+
+    // BDT vertexing can fail
+    // Write out tree even if no vertex so this can be recorded
+    if (PandoraContentApi::GetList(*this, m_vertexListName, pVertexList) == STATUS_CODE_NOT_INITIALIZED)
+    {
+        PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "E", -1.0));
+        PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "vertexDeltaR", -1.0));
+        PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "trueVertexInDetectorVolume", 1));
+        PANDORA_MONITORING_API(FillTree(this->GetPandora(), m_TTreeName));
+        // Exit if no vertex in list
+        return STATUS_CODE_SUCCESS;
+    }
+    // Otherwise a reco vertex exists
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraContentApi::GetList(*this, m_vertexListName, pVertexList));
     std::cout << "Number of vertices: " << pVertexList->size() << std::endl;
+
     // Hits
     const CaloHitList *pHitListU{nullptr}, *pHitListV{nullptr}, *pHitListW{nullptr};
     PANDORA_RETURN_RESULT_IF(STATUS_CODE_SUCCESS, !=, PandoraContentApi::GetList(*this, "CaloHitListU", pHitListU));
@@ -95,11 +117,14 @@ StatusCode VertexMonitoringAlgorithm::Run()
             if (vertex.GetX() < tpcMinX || vertex.GetX() > tpcMaxX || vertex.GetY() < tpcMinY || vertex.GetY() > tpcMaxY ||
                 vertex.GetZ() < tpcMinZ || vertex.GetZ() > tpcMaxZ)
             {
+                // Don't discard: record outside detector volume
                 std::cout << "Dirt" << std::endl;
-                continue;
+            }
+            else
+            {
+                std::cout << "Beam" << std::endl;
             }
             neutrinos.emplace_back(pMC);
-            std::cout << "Beam" << std::endl;
         }
     }
 
@@ -225,16 +250,23 @@ StatusCode VertexMonitoringAlgorithm::Run()
             float vertexDeltaR{(trueVertex - recoVertex).GetMagnitude()};
             std::cout << "vertexDeltaR = " << vertexDeltaR << std::endl;
 
+            // Record if outside detector volume
+            bool trueVertexInDetectorVolume{true};
+            if (trueVertex.GetX() < tpcMinX || trueVertex.GetX() > tpcMaxX || trueVertex.GetY() < tpcMinY || trueVertex.GetY() > tpcMaxY ||
+                trueVertex.GetZ() < tpcMinZ || trueVertex.GetZ() > tpcMaxZ)
+            {
+                trueVertexInDetectorVolume = false;
+            }
+
             // Start building up TTree
-            m_eventNumber++;
-            PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "event", m_eventNumber - 1));
-
             PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "E", pNu->GetEnergy()));
-
             // TODO Number of nus to TTree
             // Usually true and reco vertices lists of length 1
             // Might need to use nearest match?
             PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "vertexDeltaR", vertexDeltaR));
+            // Can't write bool to TTree
+            int trueVertexInDetectorVolumeInt = trueVertexInDetectorVolume;
+            PANDORA_MONITORING_API(SetTreeVariable(this->GetPandora(), m_TTreeName, "trueVertexInDetectorVolume", trueVertexInDetectorVolumeInt));
             PANDORA_MONITORING_API(FillTree(this->GetPandora(), m_TTreeName));
         }
 

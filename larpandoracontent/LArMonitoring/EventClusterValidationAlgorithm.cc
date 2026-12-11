@@ -122,7 +122,9 @@ EventClusterValidationAlgorithm::~EventClusterValidationAlgorithm()
 
 StatusCode EventClusterValidationAlgorithm::Run()
 {
-    m_eventNumber++;
+    std::cout << "\nEventClusterValidationAlgorithm\n";
+    m_eventNumber = this->GetPandora().GetEvent();
+    std::cout << "Event " << m_eventNumber << "\n";
     m_rollUpper.Reset();
 
     // Gather hits by view
